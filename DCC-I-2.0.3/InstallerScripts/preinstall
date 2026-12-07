@@ -1,0 +1,9 @@
+#!/bin/bash
+set -Eeuo pipefail
+trap 'status=$?; echo "DCC-I preinstall failed at line $LINENO (exit $status)." >&2' ERR
+if [[ "${3:-/}" != / ]]; then
+  echo "Install DCC-I on the active macOS system volume."
+  exit 1
+fi
+echo "DCC-I: checking that the app and hosted instances are closed."
+bash "$(dirname "$0")/Uninstall-DCC-I.command" --check-running-only

@@ -1,0 +1,41 @@
+if(NOT DEFINED DCCI_JUCE_SOURCE)
+    message(FATAL_ERROR "Set DCCI_JUCE_SOURCE to the copied JUCE 9.0.2 source tree")
+endif()
+
+set(processor_header "${DCCI_JUCE_SOURCE}/modules/juce_audio_processors_headless/processors/juce_AudioProcessor.h")
+set(vst3_wrapper "${DCCI_JUCE_SOURCE}/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp")
+
+foreach(source_file IN ITEMS "${processor_header}" "${vst3_wrapper}")
+    if(NOT EXISTS "${source_file}")
+        message(FATAL_ERROR "JUCE source is incomplete: ${source_file}")
+    endif()
+endforeach()
+
+file(READ "${processor_header}" processor_source)
+string(FIND "${processor_source}" "std::optional<int64_t> channelIndex;" has_index)
+if(has_index EQUAL -1)
+    set(anchor "        // other properties may be added in the future")
+    string(FIND "${processor_source}" "${anchor}" at_anchor)
+    if(at_anchor EQUAL -1)
+        message(FATAL_ERROR "JUCE TrackProperties differs from 9.0.2; no JUCE files were changed")
+    endif()
+    string(REPLACE "${anchor}"
+                   "        std::optional<int64_t> channelIndex; ///< VST3 channel index when provided by the host.\n        std::optional<int64_t> channelIndexNamespaceOrder; ///< Optional VST3 index namespace order.\n\n${anchor}"
+                   processor_source "${processor_source}")
+    file(WRITE "${processor_header}" "${processor_source}")
+endif()
+
+file(READ "${vst3_wrapper}" wrapper_source)
+string(FIND "${wrapper_source}" "trackProperties.channelIndex.emplace" has_wrapper_index)
+if(has_wrapper_index EQUAL -1)
+    set(anchor "                if (MessageManager::getInstance()->isThisTheMessageThread())")
+    string(FIND "${wrapper_source}" "${anchor}" at_anchor)
+    if(at_anchor EQUAL -1)
+        message(FATAL_ERROR "JUCE VST3 channel context differs from 9.0.2; no plugin will be installed")
+    endif()
+    set(index_callback "                {\n                    Steinberg::int64 channelIndex;\n                    if (list->getInt (Vst::ChannelContext::kChannelIndexKey, channelIndex) == kResultTrue)\n                        trackProperties.channelIndex.emplace (channelIndex);\n                }\n\n                {\n                    Steinberg::int64 namespaceOrder;\n                    if (list->getInt (Vst::ChannelContext::kChannelIndexNamespaceOrderKey, namespaceOrder) == kResultTrue)\n                        trackProperties.channelIndexNamespaceOrder.emplace (namespaceOrder);\n                }\n\n")
+    string(REPLACE "${anchor}" "${index_callback}${anchor}" wrapper_source "${wrapper_source}")
+    file(WRITE "${vst3_wrapper}" "${wrapper_source}")
+endif()
+
+message(STATUS "JUCE VST3 host channel index forwarding is ready in the build copy")

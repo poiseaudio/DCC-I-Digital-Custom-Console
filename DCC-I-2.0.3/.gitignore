@@ -1,0 +1,4 @@
+build*/
+*.pkg
+*-Setup.exe
+.DS_Store

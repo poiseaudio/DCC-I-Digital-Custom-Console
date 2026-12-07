@@ -1,0 +1,38 @@
+#!/bin/bash
+set -Eeuo pipefail
+trap 'status=$?; echo "DCC-I postinstall failed at line $LINENO (exit $status)." >&2' ERR
+echo "DCC-I: removing legacy account-only binaries."
+bash "$(dirname "$0")/Uninstall-DCC-I.command" --remove-legacy-binaries-only
+# The companion cleanup validates this marked test root before any fixture
+# writes. Real package installation always uses the active system volume.
+root="${DCCI_UNINSTALL_TEST_ROOT:-}"
+worker="$root/Library/Application Support/Poise Audio/DCC-I/DCCIScanWorker"
+echo "DCC-I: checking the installed scanner without opening a GUI."
+"$worker" --self-test
+# The bridge binary is shared. REAPER discovers extensions in each account's
+# resource UserPlugins folder; install a pointer there for existing accounts.
+bridge="$root/Library/Application Support/REAPER/UserPlugins/reaper_dcci.dylib"
+for account_home in "$root"/Users/*; do
+  [[ -d "$account_home" && ! -L "$account_home" && "${account_home##*/}" != Shared ]] || continue
+  if [[ -L "$account_home/Library" || -L "$account_home/Library/Application Support" || -L "$account_home/Library/Application Support/REAPER" ]]; then continue; fi
+  reaper_home="$account_home/Library/Application Support/REAPER"
+  # Do not create root-owned REAPER preferences for an account that has never
+  # launched REAPER. The app handles its current user's new profile later.
+  [[ -d "$reaper_home" ]] || continue
+  resources="$reaper_home/UserPlugins"
+  [[ ! -L "$resources" ]] || continue
+  # Profile integration is optional: an inaccessible account must not fail
+  # installation of the shared app, scanner and plugins.
+  if [[ "$(uname -s)" == Darwin ]]; then
+    account_owner="$(stat -f '%u:%g' "$account_home")" || { echo "DCC-I: could not inspect $account_home; skipping its REAPER bridge." >&2; continue; }
+  else
+    account_owner="$(stat -c '%u:%g' "$account_home")" || { echo "DCC-I: could not inspect $account_home; skipping its REAPER bridge." >&2; continue; }
+  fi
+  if ! mkdir -p "$resources" || ! chown "$account_owner" "$resources" ||
+     ! ln -sfn "$bridge" "$resources/reaper_dcci.dylib" ||
+     ! chown -h "$account_owner" "$resources/reaper_dcci.dylib"; then
+    echo "DCC-I: could not add the REAPER bridge for $account_home. Launch DCC-I in that account to finish setup." >&2
+  fi
+done
+echo "DCC-I: installation scripts completed."
+exit 0
